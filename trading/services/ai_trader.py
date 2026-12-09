@@ -789,29 +789,41 @@ def _bear_defense_active(regime_info: dict[str, Any] | str | None) -> bool:
     return risk_regime_key(regime_info) == "bear"
 
 
+_GEMINI_CASH_VETO_NEEDLES = (
+    "pidä käteistä",
+    "holding cash",
+    "hold cash",
+    "keep cash",
+    "prefer cash",
+    "stay in cash",
+    "käteisen pitäminen",
+    "cash is primary",
+    "micro_blocked=true",
+    "micro_blocked = true",
+    "mikrorakenne estetty",
+    "microstructure blocked",
+)
+
+
+def _gemini_explicit_cash_veto(sig: dict[str, Any] | None) -> bool:
+    """Tarkka käteis-/avoid-veto: käytetään idle-fallbackissa, jossa pelkkä hold ei estä."""
+    if not sig:
+        return False
+    action = str(sig.get("action") or "").lower()
+    if action in ("sell", "avoid", "cash"):
+        return True
+    reason = f"{sig.get('reason') or ''} {sig.get('reason_en') or ''} {sig.get('reasonEn') or ''}".lower()
+    return any(n in reason for n in _GEMINI_CASH_VETO_NEEDLES)
+
+
 def _gemini_prefers_cash(sig: dict[str, Any] | None) -> bool:
     """Gemini kehottaa käteiseen / micro estetty — älä osta tästä signaalista."""
     if not sig:
         return False
     action = str(sig.get("action") or "").lower()
-    if action in ("hold", "sell", "avoid", "cash"):
+    if action == "hold":
         return True
-    reason = f"{sig.get('reason') or ''} {sig.get('reason_en') or ''} {sig.get('reasonEn') or ''}".lower()
-    needles = (
-        "pidä käteistä",
-        "holding cash",
-        "hold cash",
-        "keep cash",
-        "prefer cash",
-        "stay in cash",
-        "käteisen pitäminen",
-        "cash is primary",
-        "micro_blocked=true",
-        "micro_blocked = true",
-        "mikrorakenne estetty",
-        "microstructure blocked",
-    )
-    return any(n in reason for n in needles)
+    return _gemini_explicit_cash_veto(sig)
 
 
 def _cap_buy_eur(
@@ -921,6 +933,15 @@ def _gemini_buyable_pick_count(
             continue
         n += 1
     return n
+
+
+def _gemini_has_explicit_cash_veto(gemini_insights: dict[str, Any] | None) -> bool:
+    if not gemini_insights:
+        return False
+    return any(
+        _gemini_explicit_cash_veto(sig)
+        for sig in (gemini_insights.get("signals") or {}).values()
+    )
 
 
 def _stagnant_min_loss_pct(regime: str) -> float:
@@ -1223,6 +1244,11 @@ def _is_buy_blocked(
     if normalize_symbol(symbol) in blocked_buys:
         return True
     if not entry_price_ok(analysis):
+        return True
+    sig = (analysis or {}).get("geminiSignal") or (
+        _gemini_signal_for(gemini_insights, symbol) if gemini_insights else None
+    )
+    if allow_non_gemini_pick and gemini_active and _gemini_explicit_cash_veto(sig):
         return True
     if analysis.get("condBlocked"):
         return True
@@ -2959,12 +2985,15 @@ def make_trading_decisions(
                 regime_info=regime_info if regime_info is not None else regime,
             )
 
+        gemini_cash_veto = (
+            _gemini_has_explicit_cash_veto(gemini_insights) if gemini_active else False
+        )
         picks: list[dict[str, Any]] = []
         if desired:
             picks = _to_crypto_items(desired, analyses, gemini_boost=True)
         elif not gemini_active and ranked_buyable:
             picks = ranked_buyable[: min(position_cap, max_new_positions, len(ranked_buyable))]
-        elif ranked_buyable:
+        elif ranked_buyable and not gemini_cash_veto:
             picks = ranked_buyable[:1]
         if picks:
             picks = _liquid_crypto_items(picks)
@@ -2981,7 +3010,7 @@ def make_trading_decisions(
             if gemini_active
             else 0
         )
-        if not picks and idle_cash and gemini_buyable_n == 0:
+        if not picks and idle_cash and gemini_buyable_n == 0 and not gemini_cash_veto:
             idle_ranked = [
                 r
                 for r in ranked
@@ -3041,6 +3070,8 @@ def make_trading_decisions(
         elif not picks:
             if not idle_cash:
                 buy_block_reasons.append("empty_book: ei idle-käteistä (≥50 % / ≥250 €)")
+            elif gemini_cash_veto:
+                buy_block_reasons.append("empty_book: Gemini suosii käteistä / vetoaa micro-estoon")
             elif gemini_buyable_n > 0:
                 buy_block_reasons.append(
                     f"empty_book: Gemini buyable picks={gemini_buyable_n} mutta estetty gateilla"

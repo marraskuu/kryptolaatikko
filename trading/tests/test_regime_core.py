@@ -113,6 +113,54 @@ class IdleEmptyVsZombieGeminiTests(SimpleTestCase):
         self.assertTrue(alloc_syms)
         self.assertLessEqual(IDLE_EMPTY_ENTRY_SCORE_CAP, 3)
 
+    @patch("trading.services.market_microstructure.ENABLED", False)
+    def test_idle_deploy_respects_explicit_gemini_cash_veto(self):
+        """Generic hold can be bypassed, but keep-cash / micro veto must still block buys."""
+        sym = "tETHUSD"
+        cash_signal = {
+            "action": "hold",
+            "confidence": 8,
+            "reason": "Keep cash; micro_blocked=true",
+        }
+        analyses = {
+            sym: _major_analysis(
+                sym,
+                currentPrice=2500.0,
+                score=5,
+                changePct=1.5,
+                geminiSignal=cash_signal,
+            ),
+            "tBTCUSD": _major_analysis("tBTCUSD", score=3, changePct=0.5),
+        }
+        portfolio = default_portfolio()
+        portfolio["cash"] = 900.0
+        portfolio["holdings"] = {}
+        result = make_trading_decisions(
+            analyses,
+            portfolio,
+            total_value=900.0,
+            label_fn=lambda s: s,
+            gemini_insights={
+                "top_picks": [sym],
+                "signals": {sym: cash_signal},
+            },
+            regime="bull",
+            regime_info={
+                "regime": "bull",
+                "phase": "bull",
+                "breadth_up_pct": 70.0,
+                "btc_trend_pct": 4.0,
+                "btc_trend_blocks_buy": False,
+            },
+            learning={
+                "entry_score_min": 4,
+                "blocked_buys": [],
+                "rotation_enabled": False,
+            },
+        )
+        self.assertFalse(result.get("initialAllocation"))
+        self.assertFalse(result.get("idleEmptyDeploy"))
+
 
 class RebuyAfterProfitTakeTests(SimpleTestCase):
     def test_profit_take_sell_blocks_rebuy(self):
