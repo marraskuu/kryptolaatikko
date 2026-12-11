@@ -158,6 +158,30 @@ class MajorProfitTakeWidenTests(SimpleTestCase):
         self.assertGreaterEqual(MAJOR_PULLBACK_FLOOR_PCT, 1.5)
         self.assertGreaterEqual(MAJOR_PROFIT_TRIGGER_FLOOR_PCT, 4.0)
 
+    def test_armed_major_trailing_still_sells_below_trigger(self):
+        watches = {
+            "tBTCUSD": {
+                "active": True,
+                "peakPrice": 105.0,
+                "peakTime": 1_000_000,
+                "prevPrice": 105.0,
+                "armed": True,
+                "tier1Taken": True,
+            }
+        }
+        result = update_profit_sell(
+            watches,
+            "tBTCUSD",
+            current_price=102.9,  # +2.9% vs cost, -2.0% from peak
+            avg_price=100.0,
+            now_ms=1_000_000 + 200_000,
+            atr_pct=0.8,
+            is_major=True,
+            defense_regime="bull",
+        )
+        self.assertTrue(result["shouldSell"])
+        self.assertIn("realisoidaan voitto", result["reason"])
+
     def test_non_major_stale_armed_still_exits(self):
         watches = {
             "tALT2612UST": {

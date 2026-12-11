@@ -436,7 +436,7 @@ def update_profit_sell(
             if sig not in early_signals:
                 early_signals.append(sig)
 
-    if profit_pct < trigger_pct:
+    if profit_pct < trigger_pct and not state.get("armed"):
         if state["active"] and not state["armed"]:
             tier1_taken = state.get("tier1Taken", False)
             state = default_watch_state()
@@ -478,6 +478,7 @@ def update_profit_sell(
     )
     stabilize_ms = int(peak_adj["stabilize_ms"])
     pullback_threshold *= float(peak_adj["pullback_mult"])
+    below_trigger_armed = bool(state.get("armed") and profit_pct < trigger_pct)
     seconds_left = max(0, int((stabilize_ms - elapsed + 999) / 1000))
 
     if peak_adj.get("force_arm") or elapsed >= stabilize_ms:
@@ -493,6 +494,7 @@ def update_profit_sell(
         peak_adj.get("force_sell")
         and peak > 0
         and covers_cost
+        and (not below_trigger_armed or pullback_pct >= pullback_threshold)
         and (
             pullback_pct >= FAST_DUMP_PULLBACK_PCT
             or any("leveä spread" in s for s in exit_signals)
